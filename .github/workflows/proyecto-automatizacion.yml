@@ -1,0 +1,102 @@
+name: Proyecto de automatizacion
+on:
+  push:
+    branches: [proyecto-automatizacion]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: automatizacion-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  pruebas:
+    name: Pruebas reales del repositorio
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHON_IMAGE: python@sha256:739e7213785e88c0f702dcdc12c0973afcbd606dbf021a589cab77d6b00b579d
+    steps:
+      - name: Descargar revision desde GitHub
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Identificar codigo y entorno
+        run: |
+          git rev-parse HEAD
+          git status --short
+          docker version
+      - name: Trece pruebas del modulo de enlaces
+        run: |
+          docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 \
+            -v "$GITHUB_WORKSPACE:/work:ro" -w /work "$PYTHON_IMAGE" \
+            python3 -m unittest discover -s scripts -p test_check_links.py -v
+      - name: Cinco casos de fallo y recuperacion
+        run: |
+          docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 \
+            -v "$GITHUB_WORKSPACE:/work:ro" -w /work "$PYTHON_IMAGE" \
+            python3 -m unittest discover -s scripts -p test_evidencia_enlaces.py -v
+      - name: Regresion y controles completos
+        env:
+          VERSION_CHECK_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash scripts/ci.sh
+  publicar:
+    name: Publicar y ejecutar imagen del registro
+    needs: pruebas
+    if: github.event_name == 'push' && github.ref == 'refs/heads/proyecto-automatizacion'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Descargar codigo aprobado
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Identificar imagen por commit
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/skills-automation:sha-${GITHUB_SHA}" >> "$GITHUB_ENV"
+      - name: Construir imagen ejecutable
+        run: |
+          docker build -f Dockerfile.automation \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" -t "$IMAGE" .
+      - name: Probar imagen antes de publicarla
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges "$IMAGE" | tee /tmp/prueba-local.txt
+          grep -Eq '^Checked [1-9][0-9]* Markdown files; all local links are valid\.$' /tmp/prueba-local.txt
+      - name: Autenticar en GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Publicar imagen automatizada
+        run: docker push "$IMAGE"
+      - name: Descargar imagen desde el registro
+        run: |
+          docker image rm "$IMAGE"
+          docker pull "$IMAGE"
+          DIGEST=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+          echo "IMAGE_DIGEST=$DIGEST" >> "$GITHUB_ENV"
+      - name: Ejecutar imagen publicada por digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges "$IMAGE_DIGEST" | tee /tmp/prueba-registro.txt
+          grep -Eq '^Checked [1-9][0-9]* Markdown files; all local links are valid\.$' /tmp/prueba-registro.txt
+          {
+            echo '## Evidencia real de publicacion y ejecucion'
+            echo "Repositorio: ${GITHUB_REPOSITORY}"
+            echo "Commit: ${GITHUB_SHA}"
+            echo "Imagen: ${IMAGE}"
+            echo "Digest: ${IMAGE_DIGEST}"
+            echo 'Resultado del contenedor descargado:'
+            cat /tmp/prueba-registro.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Cerrar sesion del registro
+        if: always()
+        run: docker logout ghcr.io

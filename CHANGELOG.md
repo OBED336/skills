@@ -8,6 +8,11 @@ for distribution releases.
 
 ## [Unreleased]
 
+### Academic automation
+
+- Added link-recovery integration tests and an executable validation image.
+- Added GitHub Actions validation, GHCR publication and execution by digest.
+
 ### Added
 
 - Added the experimental `docker-docs` skill. It answers questions about any
