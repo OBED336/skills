@@ -8,6 +8,18 @@ for distribution releases.
 
 ## [Unreleased]
 
+### Academic automation
+
+- Added link-recovery integration tests and an executable validation image.
+- Added GitHub Actions validation, GHCR publication and execution by digest.
+- Documented PowerShell commands for the five recovery cases and local link
+  checker, and linked their successful Actions evidence. The README previously
+  listed only generic Task commands, so Windows readers could not reproduce
+  these checks directly.
+- Verified the five intentional failure-and-recovery cases, all 13 checker
+  unit tests, and the complete branch workflow: all 202 unit tests passed; the
+  deterministic evaluation reported 177 passes, 25 skips, and zero failures.
+
 ### Added
 
 - Added the experimental `docker-docs` skill. It answers questions about any

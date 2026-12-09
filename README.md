@@ -200,6 +200,66 @@ task catalog        # Regenerate catalog tables, skills.sh.json, and plugin mani
 task catalog:check  # Verify generated catalog files are current
 ```
 
+### Reproduce the link checks from Windows PowerShell
+
+Run these commands from the repository root with Docker Desktop using Linux
+containers. The tests use temporary directories; the five evidence cases
+intentionally create broken links, assert that the checker exits with an error,
+and then verify the recovery without changing the checkout.
+
+```powershell
+$image = 'python@sha256:739e7213785e88c0f702dcdc12c0973afcbd606dbf021a589cab77d6b00b579d'
+$mount = "type=bind,source=$($PWD.Path),target=/work,readonly"
+
+function Invoke-RepositoryCheck {
+    param([Parameter(Mandatory = $true)][string[]]$Command)
+    docker run --rm --network none -e PYTHONDONTWRITEBYTECODE=1 --mount $mount -w /work $image @Command
+    if ($LASTEXITCODE -ne 0) {
+        throw "Repository check failed with exit code $LASTEXITCODE"
+    }
+}
+
+# Five failure-and-recovery scenarios
+Invoke-RepositoryCheck -Command @('python3', '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_evidencia_enlaces.py', '-v')
+
+# Thirteen link-checker unit tests
+Invoke-RepositoryCheck -Command @('python3', '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_check_links.py', '-v')
+
+# Check local Markdown links and heading anchors in the checkout
+Invoke-RepositoryCheck -Command @('python3', 'scripts/check_links.py')
+```
+
+The five cases cover a deleted file, a changed heading, an encoded path that
+escapes the repository, multiple broken links reported together, and a
+URL-encoded space in a destination. To run the complete CI suite from
+PowerShell, use a regular WSL2 Linux distribution (not Docker Desktop's
+internal `docker-desktop` distribution) with Docker Desktop integration and
+Task installed. Set `$distro` to a distribution listed by `wsl.exe --list
+--quiet`, then run:
+
+```powershell
+$distro = 'Ubuntu'
+$repoPath = (Get-Location).Path
+$linuxRepoPath = (wsl.exe --distribution $distro wslpath -a $repoPath).Trim()
+if ($LASTEXITCODE -ne 0) {
+    throw "Could not resolve the repository path in WSL"
+}
+wsl.exe --distribution $distro -- bash -lc "cd '$linuxRepoPath' && task ci"
+if ($LASTEXITCODE -ne 0) {
+    throw "The complete CI suite failed with exit code $LASTEXITCODE"
+}
+```
+
+The [successful GitHub Actions run for
+`proyecto-automatizacion`](https://github.com/OBED336/skills/actions/runs/43052707493)
+is evidence for commit `248d3170db29a24f214ba46e88cf8806ee540d43`. Its [test
+job](https://github.com/OBED336/skills/actions/runs/43052707493/job/130633858663)
+passed all 13 unit tests and all five recovery cases, then completed the full
+suite; its deterministic evaluation reported 202 checks (177 passed, 25
+skipped, zero failed), and the link checker validated 65 Markdown files. The [publication
+job](https://github.com/OBED336/skills/actions/runs/43052707493/job/130634133345)
+also built, published, downloaded, and ran the image by digest successfully.
+
 External checks require public network access. `task links:external` scans Markdown prose
 and catalog/plugin metadata; `python3 scripts/check_external_links.py --base <commit>`
 checks URL occurrences on added lines since the merge base (including repeated URLs).
